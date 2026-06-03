@@ -25,15 +25,22 @@ end
 function Lizard:new(origin, scale, speed)
   scale = scale or 1
   speed = speed or 200
-  return setmetatable(
+
+  local lizard = setmetatable(
     {
-      scale = scale,
-      spine = Chain:new(origin, 14, 64, math.pi / 8, speed, scale),
+      scale = 1,
+      speed = speed,
+      spine = Chain:new({
+        target = origin,
+        joint_count = 14,
+        link_size = 64,
+        angle_constraint = math.pi / 8,
+      }),
       arms = { -- TODO: put from the start in the proper position
-        Chain:new(origin, 3, 52, nil, nil, scale),
-        Chain:new(origin, 3, 52, nil, nil, scale),
-        Chain:new(origin, 3, 36, nil, nil, scale),
-        Chain:new(origin, 3, 36, nil, nil, scale),
+        Chain:new({ joint_count = 3, link_size = 52 }),
+        Chain:new({ joint_count = 3, link_size = 52 }),
+        Chain:new({ joint_count = 3, link_size = 36 }),
+        Chain:new({ joint_count = 3, link_size = 36 }),
       },
 
       arm_desired = {
@@ -42,10 +49,14 @@ function Lizard:new(origin, scale, speed)
         Vec2:new(0, 0),
         Vec2:new(0, 0),
       },
-      body_width = scaleBodyWidth(scale),
+      body_width = body_width,
     },
     self
   )
+
+  lizard:setScale(scale)
+
+  return lizard
 end
 
 function Lizard:distance(point)
@@ -53,44 +64,19 @@ function Lizard:distance(point)
 end
 
 function Lizard:setScale(scale)
+  scale = scale or 1
   if self.scale == scale then
     return
   end
-  self.spine:setScale(scale)
+  -- the new Chain:setScale is relative (multiplies link sizes), so feed it the
+  -- ratio between the new and the current scale.
+  local factor = scale / self.scale
+  self.spine:setScale(factor)
+  for _, arm in ipairs(self.arms) do
+    arm:setScale(factor)
+  end
   self.body_width = scaleBodyWidth(scale)
   self.scale = scale
-end
-
-local function unused()
-  for i, arm in ipairs(self.arms) do
-    local side = 1
-    if i % 2 == 0 then
-      side = -1
-    end
-    local body_index = 8
-    local angle = math.pi / 3
-    if i < 3 then
-      body_index = 4
-      angle = math.pi / 4
-    end
-    local desired_pos, side_2 = getSidePoints(
-      self.body_width[body_index],
-      joints[body_index],
-      self.scale * 80 + joints[body_index - 1]
-    )
-    if desired_pos:distance(self.arm_desired[i]) > self.scale * 200 then
-      self.arm_desired[i] = desired_pos
-    end
-    local anchor_1, anchor_2 = getSidePoints(
-      self.body_width[body_index],
-      joints[body_index],
-      joints[body_index - 1]
-    )
-    --arm:fabrikResolve(
-    -- arm.joints[1]:lerp(self.arm_desired[i], 0.4),
-    --anchor_2
-    --)
-  end
 end
 
 local function resolveArms(self)
@@ -117,14 +103,12 @@ local function resolveArms(self)
     joints[body_idx],
     joints[body_idx - 1]
   )
-  arms[idx_l]:fabrikResolve(
-    arms[idx_l].joints[1]:lerp(self.arm_desired[idx_l], 0.4),
-    anchor_1
-  )
-  arms[idx_r]:fabrikResolve(
-    arms[idx_r].joints[1]:lerp(self.arm_desired[idx_r], 0.4),
-    anchor_2
-  )
+  arms[idx_l].target = arms[idx_l].joints[1].pos:lerp(self.arm_desired[idx_l], 0.4)
+  arms[idx_l].anchor = anchor_1
+  arms[idx_l]:update()
+  arms[idx_r].target = arms[idx_r].joints[1].pos:lerp(self.arm_desired[idx_r], 0.4)
+  arms[idx_r].anchor = anchor_2
+  arms[idx_r]:update()
 
   idx_l = 3
   idx_r = 4
@@ -146,18 +130,21 @@ local function resolveArms(self)
     joints[body_idx],
     joints[body_idx - 1]
   )
-  arms[idx_l]:fabrikResolve(
-    arms[idx_l].joints[1]:lerp(self.arm_desired[idx_l], 0.4),
-    anchor_1
-  )
-  arms[idx_r]:fabrikResolve(
-    arms[idx_r].joints[1]:lerp(self.arm_desired[idx_r], 0.4),
-    anchor_2
-  )
+  arms[idx_l].target = arms[idx_l].joints[1].pos:lerp(self.arm_desired[idx_l], 0.4)
+  arms[idx_l].anchor = anchor_1
+  arms[idx_l]:update()
+  arms[idx_r].target = arms[idx_r].joints[1].pos:lerp(self.arm_desired[idx_r], 0.4)
+  arms[idx_r].anchor = anchor_2
+  arms[idx_r]:update()
 end
 
 function Lizard:resolve(target_pos, dt)
-  self.spine:resolve(target_pos, dt)
+  -- the new Chain has no built-in speed, so move the head target ourselves and
+  -- then let FABRIK (Chain:update) drag the rest of the spine along.
+  if self.spine.target:distance(target_pos) > 1 then
+    self.spine.target = self.spine.target:deltaTarget(target_pos, self.speed * dt)
+  end
+  self.spine:update(dt)
   resolveArms(self)
 end
 
@@ -200,25 +187,27 @@ local function drawBody(self)
   local left = {}
   local right = {}
 
-  local front = (joints[1] - joints[2])
-  front = front:setMagnitude(self.body_width[1] + self.spine.link_size) + joints[2]
+  local angle = (joints[1].pos - joints[2].pos):angle()
+
+  local front = (joints[1].pos - joints[2].pos)
+  front = front:setMagnitude(self.body_width[1] + self.spine.joints[1].link_size) + joints[2].pos
   table.insert(left, front)
   table.insert(right, front)
-  local front_left = Vec2:fromAngle(self.spine.angles[2] - math.pi / 8)
+  local front_left = Vec2:fromAngle(angle - math.pi / 8)
   front_left = front_left:setMagnitude(self.body_width[1])
-  front_left = front_left + joints[1]
+  front_left = front_left + joints[1].pos
   table.insert(left, front_left)
-  local front_left_2 = Vec2:fromAngle(self.spine.angles[2] - math.pi / 4)
+  local front_left_2 = Vec2:fromAngle(angle - math.pi / 4)
   front_left_2 = front_left_2:setMagnitude(self.body_width[1])
-  front_left_2 = front_left_2 + joints[1]
+  front_left_2 = front_left_2 + joints[1].pos
   table.insert(left, front_left_2)
-  local front_right = Vec2:fromAngle(self.spine.angles[2] + math.pi / 8)
+  local front_right = Vec2:fromAngle(angle + math.pi / 8)
   front_right = front_right:setMagnitude(self.body_width[1])
-  front_right = front_right + joints[1]
+  front_right = front_right + joints[1].pos
   table.insert(right, front_right)
-  local front_right_2 = Vec2:fromAngle(self.spine.angles[2] + math.pi / 4)
+  local front_right_2 = Vec2:fromAngle(angle + math.pi / 4)
   front_right_2 = front_right_2:setMagnitude(self.body_width[1])
-  front_right_2 = front_right_2 + joints[1]
+  front_right_2 = front_right_2 + joints[1].pos
   table.insert(right, front_right_2)
 
   for i = 1, #joints - 2, 1 do
