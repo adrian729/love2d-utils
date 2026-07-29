@@ -79,63 +79,43 @@ function Lizard:setScale(scale)
   self.scale = scale
 end
 
-local function resolveArms(self)
+-- A point offset from spine joint `i`: take the spine's heading there, rotate
+-- it by `angle_offset`, and step out by (body_width + length_offset). This is
+-- the port of the reference's getPosX/getPosY.
+local function getPos(self, i, angle_offset, length_offset)
   local joints = self.spine.joints
+  local heading = (joints[i - 1].pos - joints[i].pos):angle()
+  return Vec2:fromAngle(heading + angle_offset)
+      :setMagnitude(self.body_width[i] + length_offset)
+      + joints[i].pos
+end
+
+local function resolveArms(self)
   local arms = self.arms
 
-  local idx_l = 1
-  local idx_r = 2
-  local body_idx = 4
+  for i = 1, #arms, 1 do
+    local side = (i % 2 == 1) and 1 or -1
+    local body_idx = (i <= 2) and 4 or 8
+    -- the foot reaches forward-and-out from the body (not straight to the side)
+    local reach_angle = (i <= 2) and (math.pi / 4) or (math.pi / 3)
 
-  local desired_pos_1, desired_pos_2 = getSidePoints(
-    self.scale * 80 + self.body_width[body_idx],
-    joints[body_idx],
-    joints[body_idx - 1]
-  )
-  if desired_pos_1:distance(self.arm_desired[idx_l]) > self.scale * 200 then
-    self.arm_desired[idx_l] = desired_pos_1
-  end
-  if desired_pos_2:distance(self.arm_desired[idx_r]) > self.scale * 200 then
-    self.arm_desired[idx_r] = desired_pos_2
-  end
-  local anchor_1, anchor_2 = getSidePoints(
-    self.scale * -20 + self.body_width[body_idx],
-    joints[body_idx],
-    joints[body_idx - 1]
-  )
-  arms[idx_l].target = arms[idx_l].joints[1].pos:lerp(self.arm_desired[idx_l], 0.4)
-  arms[idx_l].anchor = anchor_1
-  arms[idx_l]:update()
-  arms[idx_r].target = arms[idx_r].joints[1].pos:lerp(self.arm_desired[idx_r], 0.4)
-  arms[idx_r].anchor = anchor_2
-  arms[idx_r]:update()
+    -- where this foot would like to plant: forward-diagonal from the body.
+    local desired = getPos(self, body_idx, reach_angle * side, self.scale * 80)
+    -- hysteresis: only take a step once the body has carried the ideal spot far
+    -- enough from where the foot is currently planted.
+    if desired:distance(self.arm_desired[i]) > self.scale * 200 then
+      self.arm_desired[i] = desired
+    end
 
-  idx_l = 3
-  idx_r = 4
-  body_idx = 8
+    -- shoulder/hip stays perpendicular to the body, tucked slightly inwards.
+    local anchor = getPos(self, body_idx, (math.pi / 2) * side, self.scale * -20)
 
-  desired_pos_1, desired_pos_2 = getSidePoints(
-    self.scale * 80 + self.body_width[body_idx],
-    joints[body_idx],
-    joints[body_idx - 1]
-  )
-  if desired_pos_1:distance(self.arm_desired[idx_l]) > self.scale * 200 then
-    self.arm_desired[idx_l] = desired_pos_1
+    -- ease the foot toward its planted target, keep the shoulder anchored.
+    arms[i]:fabrikResolve(
+      arms[i].joints[1].pos:lerp(self.arm_desired[i], 0.4),
+      anchor
+    )
   end
-  if desired_pos_2:distance(self.arm_desired[idx_r]) > self.scale * 200 then
-    self.arm_desired[idx_r] = desired_pos_2
-  end
-  anchor_1, anchor_2 = getSidePoints(
-    self.scale * -20 + self.body_width[body_idx],
-    joints[body_idx],
-    joints[body_idx - 1]
-  )
-  arms[idx_l].target = arms[idx_l].joints[1].pos:lerp(self.arm_desired[idx_l], 0.4)
-  arms[idx_l].anchor = anchor_1
-  arms[idx_l]:update()
-  arms[idx_r].target = arms[idx_r].joints[1].pos:lerp(self.arm_desired[idx_r], 0.4)
-  arms[idx_r].anchor = anchor_2
-  arms[idx_r]:update()
 end
 
 function Lizard:resolve(target_pos, dt)

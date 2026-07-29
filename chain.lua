@@ -135,6 +135,29 @@ function M:update(_dt)
   fabrikBackward(self)
 end
 
+-- Like update(), but pins both ends explicitly and always runs the full
+-- forward+backward pass (no distance early-out). Meant for limbs: the head
+-- joint is pulled toward `target` (the foot), while the tail joint is held at
+-- `anchor` (the shoulder/hip). The unconditional passes keep a planted foot
+-- from sliding when only the anchor moves.
+function M:fabrikResolve(target, anchor)
+  -- Forward pass: pin the foot, drag the rest toward the shoulder.
+  self.joints[1].pos = target
+  for i = 1, #self.joints - 1, 1 do
+    local curr = self.joints[i]
+    local next = self.joints[i + 1]
+    next.pos = curr.pos:constrainDistance(next.pos, curr.link_size)
+  end
+
+  -- Backward pass: pin the shoulder, drag the rest back toward the foot.
+  self.joints[#self.joints].pos = anchor
+  for i = #self.joints - 1, 1, -1 do
+    local curr = self.joints[i]
+    local next = self.joints[i + 1]
+    curr.pos = next.pos:constrainDistance(curr.pos, curr.link_size)
+  end
+end
+
 function M:draw()
   local r = 3
   love.graphics.setColor(1, 0, 0)
